@@ -1,6 +1,7 @@
 """
 Amazon Türkiye - Amazon Depo satıcısı stok takipçisi.
-Satıcı: Amazon Depo — https://www.amazon.com.tr/b?node=44219324031
+Satıcı: Amazon Depo
+Doğru URL: https://www.amazon.com.tr/s?k=mouse&i=warehouse-deals&srs=44219324031
 """
 
 import re
@@ -14,7 +15,6 @@ from bs4 import BeautifulSoup, Tag
 
 logger = logging.getLogger(__name__)
 
-# Geniş User-Agent havuzu — her istekte farklısı seçilir
 UA_POOL = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
@@ -32,16 +32,15 @@ ACCEPT_LANGS = [
     "tr,en-US;q=0.9,en;q=0.8",
 ]
 
-BASE_URL = "https://www.amazon.com.tr"
-AMAZON_DEPO_NODE = "44219324031"
-SEARCH_URL = BASE_URL + "/s"
+BASE_URL    = "https://www.amazon.com.tr"
+SEARCH_URL  = BASE_URL + "/s"
+DEPO_SRS    = "44219324031"   # Amazon Depo store ID
+DEPO_INDEX  = "warehouse-deals"
 
-# Aynı session içinde cookie'leri taşı — daha gerçek tarayıcı gibi görünür
 _session = requests.Session()
 
 
 def _get_headers() -> dict:
-    """Her istekte farklı, rastgele header kombinasyonu döndür."""
     return {
         "User-Agent": random.choice(UA_POOL),
         "Accept-Language": random.choice(ACCEPT_LANGS),
@@ -57,12 +56,7 @@ def _get_headers() -> dict:
 
 
 def _smart_delay(base: float = 4.0):
-    """
-    Rastgele gecikme — Amazon bot tespitini zorlaştırır.
-    Ara sıra daha uzun bekleme ekler (gerçek kullanıcı davranışı).
-    """
     delay = base + random.uniform(0, 3.0)
-    # %15 ihtimalle ekstra uzun bekle
     if random.random() < 0.15:
         delay += random.uniform(5.0, 10.0)
     time.sleep(delay)
@@ -92,7 +86,6 @@ def _parse_card(card: Tag) -> dict | None:
     if not title:
         return None
 
-    # Stokta yok kontrolü
     if re.search(r"stokta yok|tükendi|satışa sunulmuyor", card.get_text(), re.I):
         return None
 
@@ -113,8 +106,8 @@ def _parse_card(card: Tag) -> dict | None:
 
 def search_amazon_depot(keyword: str, max_pages: int = 2) -> list[dict]:
     """
-    Amazon Depo satıcısında keyword ile arama yapar.
-    me= parametresi ile sadece Amazon Depo ürünleri listelenir.
+    Amazon Depo mağazasında keyword ile arama yapar.
+    URL: /s?k=<keyword>&i=warehouse-deals&srs=44219324031
     """
     results = []
     seen_asins: set[str] = set()
@@ -122,12 +115,13 @@ def search_amazon_depot(keyword: str, max_pages: int = 2) -> list[dict]:
     for page in range(1, max_pages + 1):
         params = {
             "k": keyword,
-            "me": AMAZON_DEPO_NODE,
+            "i": DEPO_INDEX,   # warehouse-deals
+            "srs": DEPO_SRS,   # Amazon Depo store
             "page": page,
         }
         url = SEARCH_URL + "?" + urllib.parse.urlencode(params)
 
-        logger.info(f"Taranıyor: '{keyword}' sayfa {page}")
+        logger.info(f"Taranıyor: '{keyword}' sayfa {page} → {url}")
         _smart_delay(4.0)
 
         try:
@@ -138,14 +132,15 @@ def search_amazon_depot(keyword: str, max_pages: int = 2) -> list[dict]:
             break
 
         if re.search(r"robot|captcha", resp.text, re.I):
-            logger.warning(f"Amazon bot engeli: '{keyword}' — bu taramayı atlıyorum.")
+            logger.warning(f"Amazon bot engeli: '{keyword}'")
             break
 
         soup = BeautifulSoup(resp.content, "html.parser")
         cards = soup.find_all("div", {"data-component-type": "s-search-result"})
 
         if not cards:
-            logger.info(f"'{keyword}' s.{page}: sonuç yok.")
+            # Sonuç yok — keyword için Amazon Depo'da stok olmayabilir
+            logger.info(f"'{keyword}' s.{page}: kart bulunamadı (stok yok olabilir).")
             break
 
         for card in cards:
